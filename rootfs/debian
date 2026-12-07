@@ -1,0 +1,16 @@
+#!/system/bin/sh
+DEBIAN="/data/debian"
+if [ ! -x "$DEBIAN/usr/bin/bash" ] && [ ! -x "$DEBIAN/bin/bash" ]; then
+    echo "Debian rootfs is still installing at $DEBIAN. Check /data/media/0/debian_boot.log"
+    exit 1
+fi
+unset LD_PRELOAD LD_LIBRARY_PATH ANDROID_ROOT ANDROID_DATA ANDROID_ASSETS ANDROID_BOOTLOGO
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+export TERM=${TERM:-xterm-256color}
+export LANG=C.UTF-8
+if [ $# -eq 0 ]; then
+    exec /system/bin/chroot "$DEBIAN" /bin/su - root
+else
+    exec /system/bin/chroot "$DEBIAN" /bin/su - root -c "$*"
+fi

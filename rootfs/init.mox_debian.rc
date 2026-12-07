@@ -1,0 +1,141 @@
+# XiaomoCamera Ultra-Low-RAM Debian 11 (bullseye armhf) Init
+# Default boot keeps Android zygote/system_server/modem OFF (~50-65 MiB RAM!)
+# Use `xiaomo-ctl camera-mode on|off` inside Debian to toggle MTK Camera HAL on demand.
+
+on early-fs
+    # Atomic one-shot GPT repartition + slim system.img installer (runs BEFORE mount_all!)
+    # Explicit u:r:init:s0 required because Android 7.0 init rejects '-' seclabel on rootfs binaries!
+    write /proc/bootprof "INIT:mox_repart_start"
+    exec u:r:init:s0 root root -- /sbin/mox_repart
+    write /proc/bootprof "INIT:mox_repart_end"
+
+on boot
+    setprop persist.adb.tcp.port 5555
+    setprop service.adb.tcp.port 5555
+    setprop persist.sys.usb.config mtp,adb
+    setprop sys.usb.config mtp,adb
+    stop bootanimation
+    stop ccci_mdinit
+    stop ccci_fsd
+    stop mtkrild
+    stop rilproxy
+    stop gsm0710muxd
+    stop emdlogger1
+    start fuelgauged
+    start thermal_manager
+    start thermal
+    start adbd
+    start mox_rootsh
+    start mox_debian_init
+
+service mox_rootsh /system/bin/toybox netcat -s 0.0.0.0 -p 2323 -L /sbin/mox_shell.sh
+    class core
+    user root
+    group root
+    disabled
+    seclabel u:r:init:s0
+
+service mox_debian_init /sbin/mox_debian_init.sh
+    class core
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:init:s0
+
+on nonencrypted
+    # Fallback trigger (mox_debian_init.sh is idempotent via /dev/.mox_init_started)
+    start fuelgauged
+    start thermal_manager
+    start thermal
+    start adbd
+    start mox_rootsh
+    start mox_debian_init
+
+service mox_cam_launch /sbin/mox_cam_launch.sh
+    class core
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:init:s0
+
+on property:sys.mox.cam_launch=1
+    start mox_cam_launch
+
+service mox_cam_recover /sbin/mox_cam_recover.sh
+    class core
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:init:s0
+
+on property:sys.mox.cam_launch=2
+    start mox_cam_recover
+
+service mox_cam_wake /sbin/mox_cam_wake.sh
+    class core
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:init:s0
+
+on property:sys.mox.cam_launch=3
+    start mox_cam_wake
+
+service mox_cam_vstop /sbin/mox_cam_vstop.sh
+    class core
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:init:s0
+
+on property:sys.mox.cam_launch=4
+    start mox_cam_vstop
+
+service mox_cam_photo /sbin/mox_cam_photo.sh
+    class core
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:init:s0
+
+on property:sys.mox.cam_launch=5
+    start mox_cam_photo
+
+service mox_cam_vstart /sbin/mox_cam_vstart.sh
+    class core
+    user root
+    group root
+    oneshot
+    disabled
+    seclabel u:r:init:s0
+
+on property:sys.mox.cam_launch=6
+    start mox_cam_vstart
+
+service xiaomo_camd /sbin/xiaomo-camd
+    class core
+    user root
+    group root camera audio graphics input
+    disabled
+    seclabel u:r:init:s0
+
+# On-demand MTK Camera HAL & MoXHttpServer toggle (legacy fallback)
+on property:sys.mox.android_hal=1
+    class_reset main
+    class_reset late_start
+    class_start main
+    class_start late_start
+
+on property:sys.mox.android_hal=0
+    class_stop late_start
+    class_stop main
+    start fuelgauged
+    start thermal_manager
+    start thermal
+    start adbd

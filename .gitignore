@@ -1,0 +1,45 @@
+# Build artifacts & large firmware binaries (NEVER commit to Git; use GitHub Releases instead!)
+build/
+dist/
+out/
+release_firmware/
+debian_firmware/
+stock_readback/
+backup_unique/
+deb_cache/
+*.img
+*.bin
+*.tar
+*.tar.gz
+*.tar.xz
+*.deb
+*.apk
+*.odex
+*.dex
+*.dat
+*.so
+*.o
+*.mp4
+*.dng
+*.jpg
+*.jpeg
+*.bmp
+*.log
+
+# Compiled native ELF outputs
+native/xiaomo-camd
+native/mox_repart
+
+# Local secrets & user device configs
+wifi.conf
+xiaomo_settings.json
+.state
+hwparam.json
+
+# Python / OS / Editor junk
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
