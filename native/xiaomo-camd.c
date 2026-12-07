@@ -1432,10 +1432,27 @@ static void *audio_capture_thread(void *arg) {
     if (!buf) return NULL;
     int64_t t0 = mono_us();
     uint64_t last_pts = 0;
+    /* 1st-order ~30Hz DC-blocking HPF per channel (removes MT6328 DCCMODE DC bias) + +12dB clean gain */
+    float hp_x[2] = {0.0f, 0.0f}, hp_y[2] = {0.0f, 0.0f};
+    int ch_cnt = g_d.audio_ch ? g_d.audio_ch : 2;
+    if (ch_cnt > 2) ch_cnt = 2;
     while (!g_d.audio_stop) {
         if (p_pcm_read(g_d.pcm, buf, (unsigned int)chunk) != 0) {
             usleep(10000);
             continue;
+        }
+        int16_t *sp = (int16_t *)buf;
+        size_t nsamp = chunk / 2;
+        for (size_t i = 0; i < nsamp; i++) {
+            int c = (ch_cnt == 2) ? (int)(i & 1) : 0;
+            float x = (float)sp[i];
+            float y = x - hp_x[c] + 0.996f * hp_y[c];
+            hp_x[c] = x;
+            hp_y[c] = y;
+            float out = y * 4.0f;
+            if (out > 32767.0f) out = 32767.0f;
+            else if (out < -32768.0f) out = -32768.0f;
+            sp[i] = (int16_t)out;
         }
         uint64_t pts = (uint64_t)(mono_us() - t0);
         if (pts <= last_pts) pts = last_pts + 21333;
@@ -1789,21 +1806,31 @@ static void cmd_photo(int want_raw, char *resp, size_t rsz) {
     }
 }
 
-/* --- Optional Hardware Mic Setup --- */
+/* --- Optional Hardware Mic Setup (MT6328 DCCMODE + 30dB PGA + Exact audio_device.xml Order) --- */
 static void audio_enable_mic_mixer(int on) {
     if (!p_mixer_open || !p_mixer_get_ctl_by_name || !p_mixer_ctl_set_enum_by_string) return;
     if (!g_d.mixer) g_d.mixer = p_mixer_open(0);
     if (!g_d.mixer) return;
     void *c;
     if (on) {
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "AUD_CLK_BUF_Switch")))       p_mixer_ctl_set_enum_by_string(c, "On");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_MIC1_Mode_Select")))   p_mixer_ctl_set_enum_by_string(c, "DCCMODE");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_MIC2_Mode_Select")))   p_mixer_ctl_set_enum_by_string(c, "DCCMODE");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_ADC_1_Sel")))          p_mixer_ctl_set_enum_by_string(c, "Preamp");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_ADC_2_Sel")))          p_mixer_ctl_set_enum_by_string(c, "Preamp");
         if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_MicSource1_Setting"))) p_mixer_ctl_set_enum_by_string(c, "ADC1");
-        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_ADC_1_Switch"))) p_mixer_ctl_set_enum_by_string(c, "On");
-        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_ADC_2_Switch"))) p_mixer_ctl_set_enum_by_string(c, "On");
-        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_Preamp1_Switch"))) p_mixer_ctl_set_enum_by_string(c, "IN_ADC1");
-        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_Preamp2_Switch"))) p_mixer_ctl_set_enum_by_string(c, "IN_ADC1");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_MicSource2_Setting"))) p_mixer_ctl_set_enum_by_string(c, "ADC1");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_ADC_1_Switch")))       p_mixer_ctl_set_enum_by_string(c, "On");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_ADC_2_Switch")))       p_mixer_ctl_set_enum_by_string(c, "On");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_Preamp1_Switch")))     p_mixer_ctl_set_enum_by_string(c, "IN_ADC1");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_Preamp2_Switch")))     p_mixer_ctl_set_enum_by_string(c, "IN_ADC1");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_PGA1_Setting")))       p_mixer_ctl_set_enum_by_string(c, "30Db");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_PGA2_Setting")))       p_mixer_ctl_set_enum_by_string(c, "30Db");
     } else {
-        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_ADC_1_Switch"))) p_mixer_ctl_set_enum_by_string(c, "Off");
-        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_ADC_2_Switch"))) p_mixer_ctl_set_enum_by_string(c, "Off");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_Preamp1_Switch")))     p_mixer_ctl_set_enum_by_string(c, "OPEN");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_Preamp2_Switch")))     p_mixer_ctl_set_enum_by_string(c, "OPEN");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_ADC_1_Switch")))       p_mixer_ctl_set_enum_by_string(c, "Off");
+        if ((c = p_mixer_get_ctl_by_name(g_d.mixer, "Audio_ADC_2_Switch")))       p_mixer_ctl_set_enum_by_string(c, "Off");
         p_mixer_close(g_d.mixer);
         g_d.mixer = NULL;
     }
