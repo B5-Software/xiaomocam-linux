@@ -737,7 +737,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 }
 
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;padding:0;width:100%;max-width:100%;overflow-x:hidden;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif;min-height:100vh;overscroll-behavior:none;transition:background .2s,color .2s}
+html,body{margin:0;padding:0;width:100%;max-width:100%;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif;min-height:100vh;overscroll-behavior-y:auto;transition:background .2s,color .2s}
 button,input,select{font-family:inherit;color:inherit}
 a{color:var(--accent);text-decoration:none}
 
@@ -1008,8 +1008,8 @@ input[type=range]{flex:1;accent-color:var(--accent);cursor:pointer}
 
       <!-- Pro External Camera Light Meter + Exposure Calculator + 16-bin Histogram -->
       <div id="meterBox" class="meter-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-          <div style="display:flex;align-items:center;gap:6px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;max-width:100%">
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;max-width:100%">
             <div class="seg" style="padding:2px">
               <button id="lm-matrix" onclick="setLmMode('matrix')" style="padding:4px 8px;font-size:11px"><i class="fa-solid fa-border-all"></i>平均</button>
               <button id="lm-center" class="active" onclick="setLmMode('center')" style="padding:4px 8px;font-size:11px"><i class="fa-regular fa-circle-dot"></i>中央</button>
@@ -1076,9 +1076,9 @@ input[type=range]{flex:1;accent-color:var(--accent);cursor:pointer}
           </div>
           <div class="lm-field" style="justify-content:space-between">
             <label>校准</label>
-            <div style="display:flex;align-items:center;gap:4px">
+            <div style="display:flex;align-items:center;gap:2px;min-width:0">
               <button class="ibtn sm sq" style="height:24px;width:24px;min-width:24px" onclick="nudgeLmCal(-0.1)"><i class="fa-solid fa-minus"></i></button>
-              <span id="lmCalVal" style="font-size:11.5px;font-weight:700;font-family:monospace;min-width:44px;text-align:center;cursor:pointer" title="点击归零" onclick="setLmCal(0)">0.0</span>
+              <span id="lmCalVal" style="font-size:11px;font-weight:700;font-family:monospace;min-width:28px;text-align:center;cursor:pointer" title="点击归零" onclick="setLmCal(0)">0.0</span>
               <button class="ibtn sm sq" style="height:24px;width:24px;min-width:24px" onclick="nudgeLmCal(0.1)"><i class="fa-solid fa-plus"></i></button>
             </div>
           </div>
@@ -1088,7 +1088,7 @@ input[type=range]{flex:1;accent-color:var(--accent);cursor:pointer}
         <div id="lmRecip" class="recip"></div>
 
         <!-- Internal Camera Exposure Meter + 16-bin Histogram -->
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;max-width:100%;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">
           <div style="display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700">
             <i class="fa-solid fa-sliders" style="color:var(--accent)"></i>
             <span id="mZone">测光中...</span>
