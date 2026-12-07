@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-3-Clause
+/*
+ * Device Tree Source for XiaomoCamera (MediaTek MT6737T + MT6328)
+ * Stage 2: Pure 64-bit ARM64 Mainline Linux 7.x Bringup
+ */
+
+/dts-v1/;
+
+#include "mt6735.dtsi"
+#include "mt6328.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/pinctrl/mediatek,mt6735-pinctrl.h>
+
+/ {
+	model = "XiaomoCamera (MT6737T)";
+	compatible = "xiaomo,camera-mt6737t",
+		     "mediatek,mt6737t",
+		     "mediatek,mt6735";
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &mmc0;
+		mmc1 = &mmc1;
+		i2c0 = &i2c0;
+		i2c1 = &i2c1;
+		i2c2 = &i2c2;
+		i2c3 = &i2c3;
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		stdout-path = "serial0:921600n8";
+	};
+
+	/* 1 GiB LPDDR3 (0x40000000..0x7fffffff); LK also patches exact banks */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x40000000>;
+	};
+
+	reserved-memory {
+		ram_console@43f00000 {
+			reg = <0 0x43f00000 0 0x10000>;
+			no-map;
+		};
+
+		/* Preserves full kernel boot/panic logs across reboots via pstore! */
+		ramoops@43f10000 {
+			compatible = "ramoops";
+			reg = <0 0x43f10000 0 0xe0000>;
+			no-map;
+			record-size = <0x1000>;
+			console-size = <0x10000>;
+			ftrace-size = <0x1000>;
+			pmsg-size = <0x10000>;
+		};
+
+		minirdump@43ff0000 {
+			reg = <0 0x43ff0000 0 0x10000>;
+			no-map;
+		};
+
+		/* uTos TEE Secure World + ATF log (EMI MPU protected!) */
+		tee_mem: memory@5e6c0000 {
+			reg = <0 0x5e6c0000 0 0x1940000>;
+			no-map;
+		};
+	};
+
+	/* MT6328 VEMC / VMC / VMCH / VUSB33 / VCAM regulators are in mt6328.dtsi */
+};
+
+/* Keep mt6735.dtsi's arm,psci (0x84000003) which matches BL31 mt_on_0 + our SPM hook! */
+
+&{/soc} {
+	auxadc: adc@11001000 {
+		compatible = "mediatek,mt6735-auxadc", "mediatek,mt8173-auxadc";
+		reg = <0 0x11001000 0 0x1000>;
+		clocks = <&pericfg CLK_PERI_AUXADC>;
+		clock-names = "main";
+		#io-channel-cells = <1>;
+		status = "okay";
+	};
+};
+
+&pwrap {
+	status = "okay";
+};
+
+&mt6328_keys {
+	status = "okay";
+	power-off-time-sec = <10>;
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&mmc0 {
+	status = "okay";
+
+	vmmc-supply = <&mt6328_vemc33_reg>;
+	vqmmc-supply = <&mt6328_vio18_reg>;
+
+	bus-width = <8>;
+	max-frequency = <52000000>;
+	cap-mmc-highspeed;
+	mmc-ddr-1_8v;
+	non-removable;
+	mediatek,latch-ck = <1>;
+};
+
+&mmc1 {
+	status = "okay";
+
+	vmmc-supply = <&mt6328_vmch_reg>;
+	vqmmc-supply = <&mt6328_vmc_reg>;
+
+	bus-width = <4>;
+	max-frequency = <50000000>;
+	cap-sd-highspeed;
+	cd-gpios = <&pio 5 GPIO_ACTIVE_LOW>;
+};
+
+&usb2 {
+	status = "okay";
+	dr_mode = "peripheral";
+
+	usb_con: connector {
+		compatible = "usb-b-connector";
+		type = "micro";
+	};
+};
+
+&usb2phy {
+	status = "okay";
+};
+
+&mt6328_vusb33_reg {
+	regulator-always-on;
+};
+
+/* I2C0: Camera sensor S5K3L8 (0x10), AF VCM (0x0c), CAM_CAL EEPROM (0x18) */
+&i2c0 {
+	status = "okay";
+	clock-frequency = <400000>;
+	vbus-supply = <&mt6328_vcam_io_reg>;
+};
+
+/* I2C1: AW9120 12-LED Lens Ring (7-bit addr 0x2c; 8-bit 0x58) */
+&i2c1 {
+	status = "okay";
+	clock-frequency = <400000>;
+	vbus-supply = <&mt6328_vio18_reg>;
+
+	aw9120: led-controller@2c {
+		compatible = "awinic,aw9120";
+		reg = <0x2c>;
+		status = "okay";
+	};
+};
+
+/* I2C2: AW3648 Dual-LED Main Flash & 5V Boost (0x63), HWEN=GPIO43, STROBE=GPIO42 */
+&i2c2 {
+	status = "okay";
+	clock-frequency = <400000>;
+	vbus-supply = <&mt6328_vio18_reg>;
+
+	aw3648: flash@63 {
+		compatible = "awinic,aw3648";
+		reg = <0x63>;
+		hwen-gpios = <&pio 43 GPIO_ACTIVE_HIGH>;
+		strobe-gpios = <&pio 42 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&aw3648_pins>;
+		status = "okay";
+	};
+};
+
+/* I2C3: External Switching Battery Charger (0x6b) */
+&i2c3 {
+	status = "okay";
+	clock-frequency = <400000>;
+	vbus-supply = <&mt6328_vio18_reg>;
+};
+
+&gpu {
+	status = "okay";
+	mali-supply = <&mt6328_vcore1_reg>;
+};
+
+&pio {
+	aw3648_pins: aw3648-default-pins {
+		pins-ctrl {
+			pinmux = <PINMUX_GPIO43__FUNC_GPIO43>,
+				 <PINMUX_GPIO42__FUNC_GPIO42>;
+		};
+	};
+
+	cam0_pins: cam0-default-pins {
+		pins-ctrl {
+			pinmux = <PINMUX_GPIO44__FUNC_GPIO44>,
+				 <PINMUX_GPIO7__FUNC_GPIO7>,
+				 <PINMUX_GPIO68__FUNC_GPIO68>;
+		};
+	};
+};
