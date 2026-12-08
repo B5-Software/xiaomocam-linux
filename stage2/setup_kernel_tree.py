@@ -1,37 +1,42 @@
 #!/usr/bin/env python3
 """
-Integrate XiaomoCamera MT6737T DTS, custom drivers (AW3648, AW9120),
-and xiaomocam_arm64_defconfig cleanly into a mainline Linux 7.3+ source tree.
+Integrate XiaomoCamera's board support into the MT6735 mainline Linux tree.
 """
+import argparse
 import os
 import shutil
+import subprocess
 import sys
 
-LINUX_DIR = sys.argv[1] if len(sys.argv) > 1 else "/root/stage2/linux"
 STAGE2_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-def copy(src_rel, dst_rel):
+def copy(linux_dir, src_rel, dst_rel):
     src = os.path.join(STAGE2_DIR, src_rel)
-    dst = os.path.join(LINUX_DIR, dst_rel)
+    dst = os.path.join(linux_dir, dst_rel)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copy2(src, dst)
     print(f"  [COPY] {src_rel} -> {dst_rel}")
 
 
 def main():
-    copy("dts/mt6737t-xiaomo-camera.dts", "arch/arm64/boot/dts/mediatek/mt6737t-xiaomo-camera.dts")
-    copy("drivers/leds-aw3648.c", "drivers/leds/leds-aw3648.c")
-    copy("drivers/leds-aw9120.c", "drivers/leds/leds-aw9120.c")
-    copy("drivers/mt6328-battery.c", "drivers/power/supply/mt6328-battery.c")
-    copy("drivers/s5k3l8.c", "drivers/media/i2c/s5k3l8.c")
-    copy("drivers/s5k3l8_regs.h", "drivers/media/i2c/s5k3l8_regs.h")
-    copy("drivers/mt6735-cam.c", "drivers/media/platform/mediatek/mt6735-cam.c")
-    copy("drivers/mtk-rtc-boot-mode.c", "drivers/power/reset/mtk-rtc-boot-mode.c")
-    copy("configs/xiaomocam_arm64_defconfig", "arch/arm64/configs/xiaomocam_arm64_defconfig")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("linux_dir", nargs="?", default="/root/stage2/linux")
+    parser.add_argument("--pocketdeck", help="import Wi-Fi sources from a PocketDeck Git checkout")
+    args = parser.parse_args()
+    linux_dir = args.linux_dir
+    copy(linux_dir, "dts/mt6737t-xiaomo-camera.dts", "arch/arm64/boot/dts/mediatek/mt6737t-xiaomo-camera.dts")
+    copy(linux_dir, "drivers/leds-aw3648.c", "drivers/leds/leds-aw3648.c")
+    copy(linux_dir, "drivers/leds-aw9120.c", "drivers/leds/leds-aw9120.c")
+    copy(linux_dir, "drivers/mt6328-battery.c", "drivers/power/supply/mt6328-battery.c")
+    copy(linux_dir, "drivers/s5k3l8.c", "drivers/media/i2c/s5k3l8.c")
+    copy(linux_dir, "drivers/s5k3l8_regs.h", "drivers/media/i2c/s5k3l8_regs.h")
+    copy(linux_dir, "drivers/mt6735-cam.c", "drivers/media/platform/mediatek/mt6735-cam.c")
+    copy(linux_dir, "drivers/mtk-rtc-boot-mode.c", "drivers/power/reset/mtk-rtc-boot-mode.c")
+    copy(linux_dir, "configs/xiaomocam_arm64_defconfig", "arch/arm64/configs/xiaomocam_arm64_defconfig")
 
     # Wire DTS Makefile
-    dts_mk = os.path.join(LINUX_DIR, "arch/arm64/boot/dts/mediatek/Makefile")
+    dts_mk = os.path.join(linux_dir, "arch/arm64/boot/dts/mediatek/Makefile")
     txt = open(dts_mk).read()
     line = "dtb-$(CONFIG_ARCH_MEDIATEK) += mt6737t-xiaomo-camera.dtb\n"
     if "mt6737t-xiaomo-camera.dtb" not in txt:
@@ -42,7 +47,7 @@ def main():
         print("  [PATCH] arch/arm64/boot/dts/mediatek/Makefile")
 
     # Wire drivers/leds/Kconfig
-    leds_kc = os.path.join(LINUX_DIR, "drivers/leds/Kconfig")
+    leds_kc = os.path.join(linux_dir, "drivers/leds/Kconfig")
     txt = open(leds_kc).read()
     if "config LEDS_AW3648" not in txt:
         block = (
@@ -63,7 +68,7 @@ def main():
         print("  [PATCH] drivers/leds/Kconfig")
 
     # Wire drivers/leds/Makefile
-    leds_mk = os.path.join(LINUX_DIR, "drivers/leds/Makefile")
+    leds_mk = os.path.join(linux_dir, "drivers/leds/Makefile")
     txt = open(leds_mk).read()
     if "CONFIG_LEDS_AW3648" not in txt:
         txt += (
@@ -74,7 +79,7 @@ def main():
         print("  [PATCH] drivers/leds/Makefile")
 
     # Wire drivers/power/supply Kconfig + Makefile (mt6328-battery)
-    ps_kc = os.path.join(LINUX_DIR, "drivers/power/supply/Kconfig")
+    ps_kc = os.path.join(linux_dir, "drivers/power/supply/Kconfig")
     txt = open(ps_kc).read()
     if "config BATTERY_MT6328" not in txt:
         block = (
@@ -89,7 +94,7 @@ def main():
         open(ps_kc, "w").write(txt)
         print("  [PATCH] drivers/power/supply/Kconfig")
 
-    ps_mk = os.path.join(LINUX_DIR, "drivers/power/supply/Makefile")
+    ps_mk = os.path.join(linux_dir, "drivers/power/supply/Makefile")
     txt = open(ps_mk).read()
     if "CONFIG_BATTERY_MT6328" not in txt:
         txt += "\nobj-$(CONFIG_BATTERY_MT6328)\t+= mt6328-battery.o\n"
@@ -97,7 +102,7 @@ def main():
         print("  [PATCH] drivers/power/supply/Makefile")
 
     # Wire drivers/media/i2c Kconfig + Makefile (s5k3l8)
-    cam_kc = os.path.join(LINUX_DIR, "drivers/media/i2c/Kconfig")
+    cam_kc = os.path.join(linux_dir, "drivers/media/i2c/Kconfig")
     txt = open(cam_kc).read()
     if "config VIDEO_S5K3L8" not in txt:
         block = (
@@ -114,7 +119,7 @@ def main():
         open(cam_kc, "w").write(txt)
         print("  [PATCH] drivers/media/i2c/Kconfig")
 
-    cam_mk = os.path.join(LINUX_DIR, "drivers/media/i2c/Makefile")
+    cam_mk = os.path.join(linux_dir, "drivers/media/i2c/Makefile")
     txt = open(cam_mk).read()
     if "CONFIG_VIDEO_S5K3L8" not in txt:
         txt += "\nobj-$(CONFIG_VIDEO_S5K3L8)\t+= s5k3l8.o\n"
@@ -122,7 +127,7 @@ def main():
         print("  [PATCH] drivers/media/i2c/Makefile")
 
     # Wire drivers/media/platform/mediatek Kconfig + Makefile (mt6735-cam)
-    mcam_kc = os.path.join(LINUX_DIR, "drivers/media/platform/mediatek/Kconfig")
+    mcam_kc = os.path.join(linux_dir, "drivers/media/platform/mediatek/Kconfig")
     txt = open(mcam_kc).read()
     if "config VIDEO_MT6735_CAM" not in txt:
         txt += (
@@ -138,7 +143,7 @@ def main():
         open(mcam_kc, "w").write(txt)
         print("  [PATCH] drivers/media/platform/mediatek/Kconfig")
 
-    mcam_mk = os.path.join(LINUX_DIR, "drivers/media/platform/mediatek/Makefile")
+    mcam_mk = os.path.join(linux_dir, "drivers/media/platform/mediatek/Makefile")
     txt = open(mcam_mk).read()
     if "CONFIG_VIDEO_MT6735_CAM" not in txt:
         txt += "\nobj-$(CONFIG_VIDEO_MT6735_CAM)\t+= mt6735-cam.o\n"
@@ -146,7 +151,7 @@ def main():
         print("  [PATCH] drivers/media/platform/mediatek/Makefile")
 
     # Wire drivers/power/reset Kconfig + Makefile (mtk-rtc-boot-mode)
-    pr_kc = os.path.join(LINUX_DIR, "drivers/power/reset/Kconfig")
+    pr_kc = os.path.join(linux_dir, "drivers/power/reset/Kconfig")
     txt = open(pr_kc).read()
     if "config MTK_RTC_BOOT_MODE" not in txt:
         block = (
@@ -163,18 +168,25 @@ def main():
         open(pr_kc, "w").write(txt)
         print("  [PATCH] drivers/power/reset/Kconfig")
 
-    pr_mk = os.path.join(LINUX_DIR, "drivers/power/reset/Makefile")
+    pr_mk = os.path.join(linux_dir, "drivers/power/reset/Makefile")
     txt = open(pr_mk).read()
     if "CONFIG_MTK_RTC_BOOT_MODE" not in txt:
         txt += "\nobj-$(CONFIG_MTK_RTC_BOOT_MODE)\t+= mtk-rtc-boot-mode.o\n"
         open(pr_mk, "w").write(txt)
         print("  [PATCH] drivers/power/reset/Makefile")
 
-    # Apply MT6735 AFE + MT6328 Audio drivers & Kconfig/Makefile/MFD wiring
-    import subprocess
-    audio_patch = os.path.join(STAGE2_DIR, "patches", "apply_mt6735_audio.py")
-    if os.path.exists(audio_patch):
-        subprocess.check_call([sys.executable, audio_patch, LINUX_DIR, STAGE2_DIR])
+    patches = (
+        "apply_mt6735_smp.py",
+        "apply_mt6328_rtc_bat.py",
+        "apply_mt6735_phase2_extras.py",
+        "apply_mt6735_audio.py",
+    )
+    for patch in patches:
+        subprocess.run([sys.executable, os.path.join(STAGE2_DIR, "patches", patch), linux_dir],
+                       check=True)
+    if args.pocketdeck:
+        wcn_patch = os.path.join(STAGE2_DIR, "patches", "apply_mt6735_wcn.py")
+        subprocess.run([sys.executable, wcn_patch, linux_dir, args.pocketdeck], check=True)
 
     print("[OK] XiaomoCamera Stage 2 files integrated cleanly!")
 

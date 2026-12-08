@@ -224,6 +224,52 @@
 		};
 	};
 
+	/* MT6625L connectivity. The bootloader's no-map window contains the EMI buffer. */
+	consys@18070000 {
+		compatible = "mediatek,mt6735-consys";
+		reg = <0 0x18070000 0 0x200>, <0 0x10212000 0 0x100>,
+		      <0 0x10000000 0 0x2000>, <0 0x10006000 0 0x1000>;
+		interrupts = <GIC_SPI 227 IRQ_TYPE_LEVEL_LOW>,
+			     <GIC_SPI 225 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&infracfg CLK_INFRA_CONNMCU_BUS>;
+		clock-names = "bus";
+		power-domains = <&spm MT6735_POWER_DOMAIN_CONN>;
+		mediatek,pwrap-regmap = <&pwrap>;
+		mediatek,emi-base = <0x7be00000>;
+		vcn18-supply = <&mt6328_vcn18_reg>;
+		vcn28-supply = <&mt6328_vcn28_reg>;
+		vcn33_bt-supply = <&mt6328_vcn33_bt_reg>;
+		vcn33_wifi-supply = <&mt6328_vcn33_wifi_reg>;
+	};
+
+	serial@1100c000 {
+		compatible = "mediatek,btif";
+		reg = <0 0x1100c000 0 0x1000>;
+		interrupts = <GIC_SPI 90 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&pericfg CLK_PERI_BTIF>, <&pericfg CLK_PERI_APDMA>;
+		clock-names = "main", "apdmac";
+	};
+
+	dma-controller@11000880 {
+		compatible = "mediatek,btif_tx";
+		reg = <0 0x11000880 0 0x80>;
+		interrupts = <GIC_SPI 113 IRQ_TYPE_LEVEL_LOW>;
+	};
+
+	dma-controller@11000900 {
+		compatible = "mediatek,btif_rx";
+		reg = <0 0x11000900 0 0x80>;
+		interrupts = <GIC_SPI 114 IRQ_TYPE_LEVEL_LOW>;
+	};
+
+	wifi@180f0000 {
+		compatible = "mediatek,wifi";
+		reg = <0 0x180f0000 0 0x5c>;
+		interrupts = <GIC_SPI 226 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&pericfg CLK_PERI_APDMA>;
+		clock-names = "wifi-dma";
+	};
+
 	afe: audio-controller@11220000 {
 		compatible = "mediatek,mt6735-audio";
 		reg = <0 0x11220000 0 0x1000>;

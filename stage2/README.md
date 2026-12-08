@@ -18,6 +18,8 @@ This directory contains the 64-bit ARM64 mainline Linux kernel bringup files for
 | **PMIC & Power Key** | `mtk-pmic-wrap` + `mt6328-regulator` + `mt6328-keys` (`/dev/input/event0`) | Verified |
 | **I2C0..3 & AuxADC** | 4× `i2c-mt65xx` + `mt6577_auxadc` (`iio:device0`, 16 channels) | Verified |
 | **IOMMU / SMI / WDT / PStore** | `mtk-iommu` + 4× `mtk-smi` LARBs + `mtk-wdt` (`toprgu`) + `pstore/ramoops` | Verified (zero Oops) |
+| **MT6625L Wi-Fi** | WMT/BTIF + `wlan_gen2` (`mt6625_0`) | 2.4 GHz and 5 GHz scans verified |
+| **MT6328 microphone** | MT6735 AFE + MT6328 codec (`hw:0,2`) | Stereo 48 kHz capture returns varying PCM samples |
 
 ## Files
 
@@ -30,7 +32,30 @@ This directory contains the 64-bit ARM64 mainline Linux kernel bringup files for
 - `build_initramfs64.sh` — Builds pure AArch64 BusyBox bringup initramfs (USB RNDIS + DHCP + telnetd + LED boot comet)
 - `mkboot64.py` — Packs `Image.gz` + appended DTB + ARM64 initramfs into a 2 MiB-aligned MT6737T K64 `boot.img`
 
+## Building with MT6625L Wi-Fi
+
+Use `mt6735-mainline/linux` at `a62a3e8f93c1f1d047167c6944339732ffa38f54`. The setup script applies the board patches and can import the GPL CONSYS driver directly from a pinned PocketDeck Git revision.
+
+```sh
+# Run in WSL. S2 is the absolute path to this stage2 directory.
+git clone https://github.com/g8row/pocketdeck.git /root/stage2/pocketdeck
+P=/root/stage2/pocketdeck
+L=/root/stage2/linux
+git -C "$P" fetch origin f60c24d3cdd8e3b0fe510a6a3152adacb47b2856
+python3 "$S2/setup_kernel_tree.py" "$L" --pocketdeck "$P"
+cd "$L"
+export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+make -j4 xiaomocam_arm64_defconfig
+scripts/kconfig/merge_config.sh -m .config "$S2/configs/mt6735_wcn.config"
+make -j4 olddefconfig
+make -j4 Image.gz mediatek/mt6737t-xiaomo-camera.dtb
+```
+
+For incremental builds, keep the existing `.config` and rerun the setup and build commands after edits. See [the Stage 2 handoff](HANDOFF_STAGE2.md#23-direct-stage-2---stage-2-flash--reboot-25s-zero-adb-bounce) for packing and flashing recovery.
+
 ## Credits
 
 - SoC DTSI, clocks, pinctrl, SCPSYS, and MT6328 work: `mt6735-mainline` community (Yassine Oudjana et al.)
 - MT6735 SPM MTCMOS secondary CPU power-on register sequence (`SRAM_ISOINT_B` / `L1_PDN` / `PWR_STATUS` mapping): `mt6735-smp-fix` (Sonya Sireneva & Kaloyan Donev)
+- CONSYS/WMT/BTIF and `wlan_gen2` port: [g8row/pocketdeck](https://github.com/g8row/pocketdeck/tree/f60c24d3cdd8e3b0fe510a6a3152adacb47b2856/device/wcn), based on MediaTek's GPL BSP, the Lenovo P1m kernel, and frank-w's BPI-R2 port
+- MT6735/MT6328 ASoC base: [ASUS Z301ML mainline port](https://github.com/mat6rdxr293/asus-z301ml-android15) and MediaTek's GPL `mt_soc_audio_v3`

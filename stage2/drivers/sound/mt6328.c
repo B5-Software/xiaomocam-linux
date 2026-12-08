@@ -69,6 +69,8 @@
 #define MT6328_AFUNC_AUD_CON2		0x2020
 #define MT6328_AFE_PMIC_NEWIF_CFG0	0x2038
 #define MT6328_AFE_PMIC_NEWIF_CFG2	0x203c
+#define MT6328_AFE_DCCLK_CFG0		0x2090
+#define MT6328_AFE_DCCLK_CFG1		0x2092
 
 enum { SPK_MODE_OFF, SPK_MODE_AB, SPK_MODE_D };
 enum { MIC_INPUT_MAIN_AIN0, MIC_INPUT_HEADSET_AIN1, MIC_INPUT_DUAL_AIN0_AIN2 };
@@ -84,6 +86,7 @@ struct mt6328_priv {
 	int mic_pga_gain; /* 0..5 -> 0..30 dB (6 dB step) */
 	bool dl_on;
 	bool ul_on;
+	bool dcc_on;
 };
 
 static void upd(struct mt6328_priv *p, unsigned int reg, unsigned int val, unsigned int mask)
@@ -294,7 +297,7 @@ static int mt6328_spk_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *
 	return 0;
 }
 
-/* TurnOnADcPowerACC / TurnOffADcPowerACC (vendor mt_soc_codec_63xx.c) */
+/* Internal microphones use the MT6328 DC-coupled PGA sequence from the vendor codec. */
 static int mt6328_ul_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *k, int event)
 {
 	struct mt6328_priv *p = snd_soc_component_get_drvdata(snd_soc_dapm_to_component(w->dapm));
@@ -320,7 +323,7 @@ static int mt6328_ul_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *k
 		upd(p, MT6328_AUDENC_ANA_CON6, 0x0555, 0xffff);
 		upd(p, MT6328_AUDENC_ANA_CON4, 0x0800, 0xffff);
 
-		/* MICBIAS0 (1.9V) + MICBIAS1 enabled */
+		/* Enable both microphone biases. */
 		upd(p, MT6328_AUDENC_ANA_CON9, 0x0711, 0xff19);
 		upd(p, MT6328_AUDENC_ANA_CON10, gain | (gain << 4), 0x00ff);
 		upd(p, MT6328_AUDENC_ANA_CON3, 0x0800, 0xf900);		/* PGA stb enhance */
@@ -328,17 +331,31 @@ static int mt6328_ul_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *k
 		if (p->mic_input == MIC_INPUT_HEADSET_AIN1) {
 			upd(p, MT6328_AUDENC_ANA_CON0, 0x0581, 0xffff);	/* L PGA AIN1 + L ADC */
 			upd(p, MT6328_AUDENC_ANA_CON1, 0x0000, 0xffff);
-		} else if (p->mic_input == MIC_INPUT_DUAL_AIN0_AIN2) {
-			upd(p, MT6328_AUDENC_ANA_CON0, 0x0541, 0xffff);	/* L PGA AIN0 + L ADC */
-			upd(p, MT6328_AUDENC_ANA_CON1, 0x05c1, 0xffff);	/* R PGA AIN2 + R ADC */
 		} else {
-			/* Main Mic (AIN0 on L, also mirror AIN0/AIN2 cleanly on R for stereo capture) */
-			upd(p, MT6328_AUDENC_ANA_CON0, 0x0541, 0xffff);	/* L PGA AIN0 + L ADC */
-			upd(p, MT6328_AUDENC_ANA_CON1, 0x05c1, 0xffff);	/* R PGA AIN2 + R ADC */
+			/* Derive the 50 kHz precharge clock from CLKSQ 26 MHz. */
+			regmap_write(p->regmap, MT6328_TOP_CLKSQ_SET, 0x0003);
+			regmap_write(p->regmap, MT6328_AFE_DCCLK_CFG0, 0x2062);
+			regmap_write(p->regmap, MT6328_AFE_DCCLK_CFG0, 0x2060);
+			regmap_write(p->regmap, MT6328_AFE_DCCLK_CFG0, 0x2061);
+			upd(p, MT6328_AFE_DCCLK_CFG1, 0x0100, 0x0100);
+
+			/* Precharge AIN0/AIN2, enable the DC-coupled PGAs and then the ADCs. */
+			regmap_write(p->regmap, MT6328_AUDENC_ANA_CON0, 0x0004);
+			regmap_write(p->regmap, MT6328_AUDENC_ANA_CON1, 0x0004);
+			regmap_write(p->regmap, MT6328_AUDENC_ANA_CON0, 0x0045);
+			regmap_write(p->regmap, MT6328_AUDENC_ANA_CON1, 0x00c5);
+			regmap_write(p->regmap, MT6328_AUDENC_ANA_CON0, 0x0047);
+			regmap_write(p->regmap, MT6328_AUDENC_ANA_CON1, 0x00c7);
+			regmap_write(p->regmap, MT6328_AUDENC_ANA_CON0, 0x0547);
+			regmap_write(p->regmap, MT6328_AUDENC_ANA_CON1, 0x05c7);
+			usleep_range(100, 150);
+			regmap_write(p->regmap, MT6328_AUDENC_ANA_CON0, 0x0543);
+			regmap_write(p->regmap, MT6328_AUDENC_ANA_CON1, 0x05c3);
+			p->dcc_on = true;
 		}
 
-		/* Digital UL path */
-		upd(p, MT6328_AFE_AUDIO_TOP_CON0, p->dl_on ? 0x0000 : 0x005a, 0xffff);
+		/* Release the digital audio clocks before starting the uplink. */
+		upd(p, MT6328_AFE_AUDIO_TOP_CON0, 0x0000, 0xffff);
 		upd(p, MT6328_PMIC_AFE_TOP_CON0, 0x0000, 0xffff);
 		upd(p, MT6328_AFE_UL_DL_CON0, 0x0001, 0xffff);		/* AFE enable */
 		upd(p, MT6328_AFE_UL_SRC0_CON0_H, (r << 3) | (r << 1), 0x001f);
@@ -351,6 +368,12 @@ static int mt6328_ul_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *k
 		upd(p, MT6328_AFE_AUDIO_TOP_CON0, 0x0020, 0x0020);	/* UL clock down */
 		upd(p, MT6328_AUDENC_ANA_CON0, 0x0000, 0xffff);
 		upd(p, MT6328_AUDENC_ANA_CON1, 0x0000, 0xffff);
+		if (p->dcc_on) {
+			regmap_write(p->regmap, MT6328_AFE_DCCLK_CFG0, 0x2060);
+			regmap_write(p->regmap, MT6328_AFE_DCCLK_CFG0, 0x2062);
+			upd(p, MT6328_AFE_DCCLK_CFG1, 0x0000, 0x0100);
+			p->dcc_on = false;
+		}
 		upd(p, MT6328_AUDENC_ANA_CON3, 0x0000, 0xffff);
 		upd(p, MT6328_AUDENC_ANA_CON10, 0x0000, 0x00ff);
 		upd(p, MT6328_AUDENC_ANA_CON4, 0x0000, 0xffff);

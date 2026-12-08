@@ -19,7 +19,8 @@ echo "[2/4] Installing Mesa Panfrost (Mali-T720 64-bit GPU), FFmpeg, Python3 Num
 chroot "$ROOT" apt-get update -qq
 chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     mesa-utils libgl1-mesa-dri libegl-mesa0 libgbm1 libgles2 \
-    ffmpeg python3-numpy python3-pil busybox
+    ffmpeg python3-numpy python3-pil busybox iw wireless-regdb
+chroot "$ROOT" update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream
 chroot "$ROOT" apt-get clean
 rm -rf "$ROOT/var/lib/apt/lists/"*
 

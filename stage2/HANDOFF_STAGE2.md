@@ -25,8 +25,8 @@
 | **eMMC (`mmc0`) & MicroSD (`mmc1`)** | ✅ **VERIFIED** | `mtk-msdc` (`11230000.mmc`, `11240000.mmc`) | eMMC 8-bit DDR52 @ 45.7 MB/s; MicroSD CD GPIO 5 detected (`Got CD GPIO`, tested without card inserted) |
 | **USB2 Gadget (RNDIS)** | ✅ **VERIFIED** | `musb_hdrc` + `phy-mtk-tphy` (`PIO_ONLY`) | `192.168.42.129/24` via configfs RNDIS |
 | **MT6328 Power Key & pstore/ramoops** | ✅ **VERIFIED** | `mt6397-keys` (`input0`) + `ramoops@43f10000` | Power key events + crash log persistence across reboots |
-| **Audio (MT6735 AFE + MT6328 Codec)** | 🟡 **CARD LIVE, PLAYBACK OK, MIC SAMPLES=0** | `stage2/drivers/sound/mt6328.c` + `stage2/drivers/sound/mt6735/*` | Verified live on Boot #17: `card 0 [xiaomocam-mt6328]` (`hw:0,0 Playback_1`, `hw:0,1 Playback_2`, `hw:0,2 Capture_1`), `speaker-test` plays cleanly, `arecord` DMA advances cleanly (96k frames, `AFE_CONN3=0x9`); mic samples are currently zero — see Section 3.2 next debug step! |
-| **Wi-Fi (MT6735 CONNSYS / MT6625L)** | ⬜ **NEXT PRIORITY** | Out-of-tree WMT/BTIF/wlan_gen2 (`g8row/pocketdeck` `device/wcn/`) | Blueprint & firmware locations fully mapped below (Section 5) |
+| **Audio (MT6735 AFE + MT6328 Codec)** | 🟡 **STEREO CAPTURE RETURNS SIGNAL** | `stage2/drivers/sound/mt6328.c` + `stage2/drivers/sound/mt6735/*` | `hw:0,2` captured 144,000 frames at 48 kHz, S16_LE. Both channels have varying samples after the MT6328 DCC and AFE NewIF changes. ALSA playback completed; the on-device speaker tone test was inconclusive acoustically. |
+| **Wi-Fi (MT6735 CONNSYS / MT6625L)** | ✅ **2.4 AND 5 GHz SCAN VERIFIED** | PocketDeck WMT/BTIF/wlan_gen2 port | `mt6625_0` reported 38 BSS on the first live scan (21 at 2.4 GHz and 17 at 5 GHz). See Section 5 for setup. |
 | **AF VCM (`0x0c`) & EEPROM (`0x50`/`0x58`)** | ⬜ **OPTIONAL** | On `i2c-0` (alive when S5K3L8 powered on) | Can add `dw9714` V4L2 lens subdev or userspace I2C focus helper |
 | **I2C3 (`ext_buck@6b`)** | ℹ️ **UNPOPULATED / N/A** | `i2c-3` (`1100f000`) | `i2cget 3 0x6b` fails (MT6737T uses internal MT6328 VPROC directly, no external buck needed) |
 
@@ -37,7 +37,8 @@
 ### 2.1 Host & Directories
 - **Windows Repo:** `d:\Images_Backups\xiaomocam_readback\xiaomocam-linux` (branch `stage-2-mainline-arm64`)
 - **Built Artifacts (not in git):**
-  - `d:\Images_Backups\xiaomocam_readback\stage2_boot_arm64.img` (16 MiB K64 boot image for `mmcblk0p8`)
+  - `d:\Images_Backups\xiaomocam_readback\stage2_wcn_arm64.img` (16 MiB Wi-Fi and audio build for `mmcblk0p8`, recovery readback MD5 `b32d3d6c7f2068040832db50fd5cb6df`)
+  - `d:\Images_Backups\xiaomocam_readback\stage2_boot_arm64.img` (16 MiB pre-Wi-Fi Stage 2 recovery rollback)
   - `d:\Images_Backups\xiaomocam_readback\stage2_debian13_arm64.tar.gz` (283 MiB Debian 13 arm64 rootfs backup)
 - **WSL2 Build Host:** `wsl -d Debian -u root` (stored on `D:\wsl\debian-kernel`)
   - Kernel source: `/root/stage2/linux` (`mt6735-mainline/linux`, branch `mt6735-staging`, Linux 7.3-rc3)
@@ -134,14 +135,11 @@ adb reboot recovery
 - **Linux 7.x `COMP_DUMMY()` Fix:** In `mt6735-mt6328.c`, guard `dai_link->platforms`/`codecs` with `if (dai_link->num_platforms ...)` / `if (dai_link->num_codecs ...)`.
 - **MT6328 Codec:** `AFE_PMIC_NEWIF_CFG2 (0x203c) |= 0x8000` ("reverse PMIC clock"), `AUDDEC_ANA_CON0 (0x0cdc) |= 0xe000`, plus full UL ADC/MICBIAS0/PGA capture sequence in `stage2/drivers/sound/mt6328.c`.
 - **XiaomoCamera Board Pins:** `GPIO143` (`AUD_CLK_MOSI`), `GPIO144` (`AUD_DAT_MISO`), `GPIO145` (`AUD_DAT_MOSI`), external speaker amp `GPIO117` (`spk-amp-gpios = <&pio 117 GPIO_ACTIVE_HIGH>`).
-- **Boot #17 Live Audio Status & Exact Next Debug Step for Mic Capture:**
-  - Verified live on Boot #17: `aplay -l` (`Playback_1`, `Playback_2`), `arecord -l` (`Capture_1` = `hw:0,2`), `speaker-test -D hw:0,0` plays cleanly (`48000Hz S16_LE 2ch`, 0 errors), `arecord -D hw:0,2` captures 96,000 DMA frames (`376 KB`) with 0 errors.
-  - Live AFE registers during `arecord`: `AUDIO_TOP_CON0(0x00)=0x86FD4038`, `AFE_DAC_CON0(0x10)=0x08000009`, `AFE_CONN3(0x2c)=0x00000009`, `AFE_VUL_CUR(0x8c)=0x74041080` (DMA advancing!), `ADDA_UL_SRC_CON0(0x114)=0x00160001`, **`ADDA_UL_DL_CON0(0x128)=0x00000000`** (!), `ADDA_NEWIF_CFG0(0x138)=0x03F87201`, `ADDA_NEWIF_CFG1(0x13c)=0x03117180`.
-  - **Next 5-minute debug to get non-zero mic audio:**
-    1. Check `AFE_ADDA_UL_DL_CON0` offset in MT6735 GPL `AudDrv_Afe.h` (may be `0x0130` on MT6735, NOT `0x0128`!).
-    2. Check `AFE_SGEN_CON0` (`0x01f0`) internal sine generator routed to `O09`/`O10` to separate AFE digital path from PMIC `AUD_DAT_MISO` (GPIO144).
-    3. Verify PMIC-side `MT6328_AFE_UL_SRC0_CON0_L (0x200c)` & `MT6328_AUDENC_ANA_CON0/9/10` + `MT6328_TOP_CKPDN_CON0` readback while `arecord` runs (also check if `mt6328` needs `MT6328_AFE_PMIC_NEWIF_CFG2` UL clock phase or `AFE_ADDA_TOP_CON0` `0x0120` bit 0).
-    4. Also verify speaker audible output (`Ext Spk` -> try `SPK Path Switch` + `Speaker Mode ClassD` vs `HP Path Switch` depending on whether XiaomoCamera's GPIO117 external amp takes `HPL` or `SPK`!).
+- **Live microphone diagnosis and fix**
+  - The baseline capture produced 144,000 all-zero frames. During capture, `AFE_ADDA_UL_DL_CON0` at **`0x0124`** read `0x1` and `AFE_CONN3` read `0x9`. Both addresses agree with the MT6735 BSP.
+  - Setting `AFE_SGEN_CON0 (0x01f0)` to `0x5cac2ac2` during capture produced a 48 kHz test signal on both VUL channels through O09/O10. The register was restored to `0xf0000000` after testing.
+  - The permanent fix configures the MT6735 NewIF capture rate in `AFE_ADDA_NEWIF_CFG1[11:10]` and the separate channel rates in `AFE_ADDA_UL_SRC_CON0[20:17]`. The MT6328 board microphones use the vendor DCC precharge sequence and the 50 kHz DCC clock.
+  - With these changes `arecord` captured 144,000 frames. After discarding the first second, each channel had 96,000 non-zero samples, with AC RMS of 29.18 and 198.28 PCM counts. The integrated speaker tests through the headphone/external-amp and Class D paths completed at the ALSA level. Both integrated speaker tests and a Windows speaker test were inconclusive at 997 Hz and 1601 Hz. Confirm the physical speaker path and microphone response with a known audible source.
   ```bash
   aplay -l && arecord -l
   # Enable mic capture path & record 3s WAV:
@@ -170,94 +168,66 @@ adb reboot recovery
 ## 4. Known Pitfalls & Gotchas
 1. **Battery UVLO during heavy USB tests:** Over PC USB2 (500 mA), running 4-core Python NumPy + 13MP camera simultaneously draws >500 mA. If battery dips below ~3.55V, device reboots into **MTK KPOC off-mode charging (`USB\VID_0E8D&PID_20FF`)**. Fix: long-press Power (~3s) while plugged in to wake.
 2. **Windows Clash / Meta Tunnel (`Meta` TUN adapter):** When camera USB RNDIS disconnects, `ssh 192.168.42.129` may falsely say `Connection established` then `kex_exchange_identification: Connection closed` because `Meta` TUN hijacks the route! Always verify RNDIS adapter (`192.168.42.x`) exists first.
-3. **4 Harmless `earlycon.c` Modpost Warnings:** `early_ramoops_write` in `/root/stage2/linux/drivers/tty/serial/earlycon.c` calls `early_ioremap`/`early_iounmap` (`.init.text`). Mark `early_ramoops_write` as `__ref` (or disable `CONFIG_SERIAL_EARLYCON` / move to `__init` setup) before final polish.
+3. **Local early-ramoops experiment:** The WSL kernel tree has an extra `earlycon=ramoops` experiment. The Wi-Fi release image uses the tracked kernel's `earlycon.c`. The board's standard pstore/ramoops driver comes from the board DT.
 4. **PowerShell + `wsl` Quoting:** When piping bash scripts into `wsl -d Debian -u root -- bash -s`, always strip CR with `(@' ... '@ -replace "\r","") | wsl ...` so bash never sees `\r`!
-5. **`mt6328.c` minor compiler warnings:** Check return value of `regulator_enable(p->vaud28)` (2 `-Wunused-result` warnings) and fix cleanly.
+5. **Vendor WCN build warnings:** The current source builds with GCC warnings from the imported BSP. The codec regulator return values are checked and the release kernel build has no earlycon section mismatch warnings.
 
 ---
 
-## 5. Next Priority Blueprint: Wi-Fi (MT6735 CONNSYS / MT6625L)
+## 5. Wi-Fi (MT6735 CONNSYS / MT6625L)
 
-Everything needed to bring up 64-bit mainline Linux 7.3 Wi-Fi (`wlan0`) is already mapped and proven working on MT6735/MT6737 hardware by **`g8row/pocketdeck`** (Lenovo TB-7304X, MT6737M) and **`mat6rdxr293/asus-z301ml-android15`** (MT8735/MT6735):
+### 5.1 Kernel and device tree
 
-### 5.1 Driver Source to Port
-- **Recommended clean source:** `https://github.com/g8row/pocketdeck` -> `device/wcn/` + `device/patches/0011-wcn-mediatek.sh` (already ported to Linux 7.0, builds `wmt_drv` / `wmt_chrdev_wifi` / `wlan_mt6735` cleanly!).
-- **Alternative reference (with BT + 5 GHz fixes):** `https://github.com/mat6rdxr293/asus-z301ml-android15` -> `connsys/`.
+Build the kernel with the pinned PocketDeck driver and `mt6735_wcn.config` as described in [the Stage 2 README](README.md#building-with-mt6625l-wi-fi). The built-in WMT, BTIF and WLAN stack registers `/dev/wmtdetect` for userspace initialization.
 
-### 5.2 XiaomoCamera Exact DTS Nodes (Verified from `/root/stage2/stock.dts`)
-```dts
-/* 1. Reserved 2 MiB-aligned no-map EMI window for CONNSYS!
- *    Check factory LK memory reservation / consys-reserve-memory (1-2 MiB, e.g. 0x7f800000 or 0x5e400000)
- *    IMPORTANT: EMI MPU on MT6735 allows CONNSYS access to the exact region LK reserved!
- *    Inspect /proc/iomem or Stage 1 dmesg for exact consys_mem physical base before picking address! */
+The [XiaomoCamera board DTS](dts/mt6737t-xiaomo-camera.dts) uses the stock BTIF DMA channels at `0x11000880` and `0x11000900`. It uses the mainline CONN power domain, the CONNMCU bus clock and the MT6328 regulators. The driver checks that the complete 2 MiB-aligned EMI window at `0x7be00000` is inside the LK-provided no-map range, `0x78000000..0x7ccfffff`, before programming the remap. Live TOPCKGEN readback at `0x10000320` was `0x000017be`.
 
-/* 2. Under &{/soc} (include <dt-bindings/clock/mediatek,mt6735-pericfg.h>): */
-btif@1100c000 {
-    compatible = "mediatek,btif";
-    reg = <0 0x1100c000 0 0x1000>;
-    interrupts = <GIC_SPI 90 IRQ_TYPE_LEVEL_LOW>;
-    clocks = <&pericfg CLK_PERI_BTIF>, <&pericfg CLK_PERI_APDMA>;
-    clock-names = "btifc", "apdmac";
-};
-btif_tx@11000880 {
-    compatible = "mediatek,btif_tx";
-    reg = <0 0x11000880 0 0x80>;
-    interrupts = <GIC_SPI 113 IRQ_TYPE_LEVEL_LOW>;
-};
-btif_rx@11000900 {
-    compatible = "mediatek,btif_rx";
-    reg = <0 0x11000900 0 0x80>;
-    interrupts = <GIC_SPI 114 IRQ_TYPE_LEVEL_LOW>;
-};
-consys@18070000 {
-    compatible = "mediatek,mt6735-consys";
-    reg = <0 0x18070000 0 0x200>, <0 0x10212000 0 0x100>,
-          <0 0x10000000 0 0x2000>, <0 0x10006000 0 0x1000>;
-    interrupts = <GIC_SPI 227 IRQ_TYPE_LEVEL_LOW>, <GIC_SPI 225 IRQ_TYPE_LEVEL_LOW>;
-    clocks = <&infracfg CLK_INFRA_CONNMCU_BUS>, <&infracfg CLK_INFRA_CONNMCU_BUS>;
-    clock-names = "conn", "bus";
-    vcn18-supply = <&mt6328_vcn18_reg>;
-    vcn28-supply = <&mt6328_vcn28_reg>;
-    vcn33_bt-supply = <&mt6328_vcn33_bt_reg>;
-    vcn33_wifi-supply = <&mt6328_vcn33_wifi_reg>;
-};
-wifi@180f0000 {
-    compatible = "mediatek,wifi";
-    reg = <0 0x180f0000 0 0x5c>;
-    interrupts = <GIC_SPI 226 IRQ_TYPE_LEVEL_LOW>;
-    clocks = <&pericfg CLK_PERI_APDMA>;
-    clock-names = "wifi-dma";
-};
+The Debian root uses BusyBox `switch_root`. WMT and WLAN firmware reads use the Linux 7.3 userspace init filesystem context so kernel threads resolve files from the Debian root after that switch.
+
+### 5.2 Stage 2 firmware and userspace
+
+The camera's Stage 2 root contains the factory `WIFI_RAM_CODE_6735` (420,304 B), `ROMv2_lm_patch_1_0_hdr.bin` (132,436 B), `ROMv2_lm_patch_1_1_hdr.bin` (63,312 B), `WMT_SOC.cfg` (80 B), `WIFI` (514 B) and `WIFI_CUSTOM` (6 B) under `/lib/firmware/`. Use files from the camera being provisioned. `WIFI` parsed with both 5 GHz flags enabled. Its MAC field is blank on this unit, so the vendor driver's address fallback applies.
+
+Cross-build the launcher and loader from the same PocketDeck revision and install the two arm64 executables under `/usr/local/sbin/` on Stage 2. The Debian rootfs builder installs `iw` and `wireless-regdb`.
+
+```sh
+make -C "$P/device/wcn-tools" -j4 CC=aarch64-linux-gnu-gcc
 ```
 
-### 5.3 XiaomoCamera Factory Firmware & NVRAM (ALREADY PRE-STAGED IN `/lib/firmware/`!)
-Already extracted directly from read-only `/dev/mmcblk0p20` (`system`) and `/dev/mmcblk0p18` (`nvdata`) into `/data/debian-arm64/lib/firmware/` (ready on live camera right now!):
-- `WIFI_RAM_CODE_6735` (420,304 B)
-- `ROMv2_lm_patch_1_0_hdr.bin` (132,436 B)
-- `ROMv2_lm_patch_1_1_hdr.bin` (63,312 B)
-- `WMT_SOC.cfg` (80 B: `coex_wmt_ant_mode=1`, `wmt_gps_lna_pin=0`, `wmt_gps_lna_enable=0`, `co_clock_flag=3`)
-- `WIFI` (514 B factory MAC + RF calibration from `/dev/mmcblk0p18` `/APCFG/APRDEB/WIFI`)
-- `WIFI_CUSTOM` (6 B)
-- Exact `stock.dts` reserved-memory node:
-  ```dts
-  consys-reserve-memory {
-      compatible = "mediatek,consys-reserve-memory";
-      no-map;
-      size = <0x00 0x100000>;
-      alignment = <0x00 0x200000>;
-  };
-  ```
-- Note: Build `wcn` as loadable modules (`=m`) or check gzip kernel size limit (~8.3–10 MiB; we have ~6.8 MiB free in `mmcblk0p8`, though `zImage` decompression buffer at `0x40200000..0x44000000` gives 62 MiB room!).
-- Activation sequence on live Debian 13: `echo 1 > /dev/wmtWifi` (or `wmt_loader` / `stp_uart_launcher` replacement in `pocketdeck`) -> `ip link set wlan0 up` -> `iw dev wlan0 scan`!
+The live Stage 2 filesystem already has these compatibility symlinks. For a fresh Stage 2 root, create them after restoring the factory files.
+
+```sh
+mkdir -p /etc/firmware/nvram
+for file in ROMv2_lm_patch_1_0_hdr.bin ROMv2_lm_patch_1_1_hdr.bin WMT_SOC.cfg WIFI_RAM_CODE_6735; do
+    ln -s "/lib/firmware/$file" "/etc/firmware/$file"
+done
+ln -s /lib/firmware/WIFI_RAM_CODE_6735 /etc/firmware/WIFI_RAM_CODE
+ln -s /lib/firmware/WIFI /etc/firmware/nvram/WIFI
+ln -s /lib/firmware/WIFI_CUSTOM /etc/firmware/nvram/WIFI_CUSTOM
+```
+
+### 5.3 Live Wi-Fi test
+
+Run as root on Stage 2 after boot.
+
+```sh
+iw reg reload
+test -c /dev/stpwmt || wmt_loader
+nohup stp_uart_launcher -p /etc/firmware </dev/null >/tmp/stp_uart_launcher.log 2>&1 &
+sleep 2
+timeout 25s sh -c 'printf 1 > /dev/wmtWifi'
+ip link set mt6625_0 up
+iw dev mt6625_0 scan
+ip link set mt6625_0 down
+timeout 15s sh -c 'printf 0 > /dev/wmtWifi'
+```
+
+The first live scan returned 38 BSS, with 21 at 2.4 GHz and 17 at 5 GHz. The release kernel repeated two power-on, scan and power-off cycles and reported 26 and 31 BSS. USB RNDIS stayed available throughout. The initial boot-time regulatory database lookup precedes `switch_root`. After login, `iw reg reload` loads the upstream-signed Debian package entry selected by the rootfs builder. WPA association and DHCP remain to be verified on a known network.
 
 ---
 
-## 6. Reproducibility & Final Commit Checklist
-- Ensure `stage2/setup_kernel_tree.py` invokes ALL patch scripts in order:
-  1. `patches/apply_mt6735_smp.py`
-  2. `patches/apply_mt6328_rtc_bat.py`
-  3. `patches/apply_mt6735_phase2_extras.py`
-  4. `patches/apply_mt6735_audio.py`
-  5. (Future) `patches/apply_mt6735_wcn.py`
-- Remove the 4 `earlycon.c` modpost warnings & 2 `mt6328.c` `regulator_enable` warnings.
-- Commit & push to `stage-2-mainline-arm64` (NO Git LFS; full credit attribution to `mt6735-mainline`, `mt6735-smp-fix`, `g8row/pocketdeck`, `HuskerMinion/techo5`, `mat6rdxr293/asus-z301ml-android15`, and MediaTek GPL `s5k3l8` / `mt_soc_audio_v3`).
+## 6. Reproducibility
+
+`stage2/setup_kernel_tree.py` applies the SMP, RTC/battery, CPUFreq/thermal and audio patches in that order. Its `--pocketdeck` option imports and patches the pinned WCN driver. Repeated setup against a fresh kernel source tree reproduced the WCN configuration and built the board DTB and WCN objects. The complete ARM64 kernel and 16 MiB recovery image built successfully with `-j4`. The release boot also passed an eight-frame V4L2 capture at 2104×1560, ALSA capture, GPU render-node and RTC checks.
+
+The Stage 2 branch contains source code and build instructions. Store the Stage 2 images alongside the existing backups and keep the original recovery rollback image available.
