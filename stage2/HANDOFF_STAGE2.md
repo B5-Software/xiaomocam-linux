@@ -230,13 +230,23 @@ wifi@180f0000 {
 };
 ```
 
-### 5.3 XiaomoCamera Factory Firmware & NVRAM (Already Located!)
-Copy these directly from read-only `/mnt/sys_ro/vendor/firmware/` into `/data/debian-arm64/lib/firmware/` (and `/system/etc/firmware/` symlink if driver looks there):
+### 5.3 XiaomoCamera Factory Firmware & NVRAM (ALREADY PRE-STAGED IN `/lib/firmware/`!)
+Already extracted directly from read-only `/dev/mmcblk0p20` (`system`) and `/dev/mmcblk0p18` (`nvdata`) into `/data/debian-arm64/lib/firmware/` (ready on live camera right now!):
 - `WIFI_RAM_CODE_6735` (420,304 B)
 - `ROMv2_lm_patch_1_0_hdr.bin` (132,436 B)
 - `ROMv2_lm_patch_1_1_hdr.bin` (63,312 B)
-- `WMT_SOC.cfg` (80 B)
-- Factory MAC / Wi-Fi NVRAM: check `/nvdata/APCFG/APRDEB/WIFI` (mount `nvdata` partition from `/dev/mmcblk0p*` read-only) -> copy to `/lib/firmware/WIFI` or wherever `wlan_gen2` reads it.
+- `WMT_SOC.cfg` (80 B: `coex_wmt_ant_mode=1`, `wmt_gps_lna_pin=0`, `wmt_gps_lna_enable=0`, `co_clock_flag=3`)
+- `WIFI` (514 B factory MAC + RF calibration from `/dev/mmcblk0p18` `/APCFG/APRDEB/WIFI`)
+- `WIFI_CUSTOM` (6 B)
+- Exact `stock.dts` reserved-memory node:
+  ```dts
+  consys-reserve-memory {
+      compatible = "mediatek,consys-reserve-memory";
+      no-map;
+      size = <0x00 0x100000>;
+      alignment = <0x00 0x200000>;
+  };
+  ```
 - Note: Build `wcn` as loadable modules (`=m`) or check gzip kernel size limit (~8.3–10 MiB; we have ~6.8 MiB free in `mmcblk0p8`, though `zImage` decompression buffer at `0x40200000..0x44000000` gives 62 MiB room!).
 - Activation sequence on live Debian 13: `echo 1 > /dev/wmtWifi` (or `wmt_loader` / `stp_uart_launcher` replacement in `pocketdeck`) -> `ip link set wlan0 up` -> `iw dev wlan0 scan`!
 
