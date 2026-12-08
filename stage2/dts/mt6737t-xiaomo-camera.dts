@@ -10,7 +10,9 @@
 #include "mt6328.dtsi"
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/memory/mtk-memory-port.h>
 #include <dt-bindings/pinctrl/mediatek,mt6735-pinctrl.h>
+#include <dt-bindings/thermal/thermal.h>
 
 / {
 	model = "XiaomoCamera (MT6737T)";
@@ -72,9 +74,94 @@
 	};
 
 	/* MT6328 VEMC / VMC / VMCH / VUSB33 / VCAM regulators are in mt6328.dtsi */
+
+	rtc_boot_mode: rtc-boot-mode {
+		compatible = "mediatek,mt6328-rtc-boot-mode";
+		mediatek,pwrap = <&pwrap>;
+		mediatek,toprgu = <&toprgu>;
+	};
+
+	sound {
+		compatible = "xiaomo,xiaomocam-mt6328-sound";
+		model = "xiaomocam-mt6328";
+		mediatek,platform = <&afe>;
+		mediatek,audio-codec = <&mt6328_codec>;
+		spk-amp-gpios = <&pio 117 GPIO_ACTIVE_HIGH>;
+	};
+
+	/*
+	 * MT6737T CPU DVFS OPP table (cpufreq-dt): all OPPs stay at ARMPLL postdiv /1
+	 * (>= 1040 MHz) so postdiv never transitions downward (/1 -> /2 hangs without CPU mux).
+	 * MT6737T is factory-rated up to 1.443 GHz @ 1.30 V (VSRAM stays 1.35 V).
+	 */
+	cpu_opp: opp-table-cpu {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-1040000000 {
+			opp-hz = /bits/ 64 <1040000000>;
+			opp-microvolt = <1200000>;
+			clock-latency-ns = <50000>;
+		};
+		opp-1144000000 {
+			opp-hz = /bits/ 64 <1144000000>;
+			opp-microvolt = <1225000>;
+			clock-latency-ns = <50000>;
+		};
+		opp-1248000000 {
+			opp-hz = /bits/ 64 <1248000000>;
+			opp-microvolt = <1250000>;
+			clock-latency-ns = <50000>;
+		};
+		opp-1352000000 {
+			opp-hz = /bits/ 64 <1352000000>;
+			opp-microvolt = <1275000>;
+			clock-latency-ns = <50000>;
+		};
+		opp-1443000000 {
+			opp-hz = /bits/ 64 <1443000000>;
+			opp-microvolt = <1300000>;
+			clock-latency-ns = <50000>;
+		};
+	};
+
+	thermal-zones {
+		cpu-thermal {
+			polling-delay-passive = <250>;
+			polling-delay = <1000>;
+			thermal-sensors = <&thermal>;
+
+			trips {
+				cpu_alert: cpu-alert {
+					temperature = <80000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+				cpu_crit: cpu-crit {
+					temperature = <105000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_alert>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+	};
 };
 
 /* Keep mt6735.dtsi's arm,psci (0x84000003) which matches BL31 mt_on_0 + our SPM hook! */
+&cpu0 { #cooling-cells = <2>; clocks = <&apmixedsys CLK_APMIXED_ARMPLL>; cpu-supply = <&mt6328_vproc_reg>; operating-points-v2 = <&cpu_opp>; };
+&cpu1 { #cooling-cells = <2>; clocks = <&apmixedsys CLK_APMIXED_ARMPLL>; cpu-supply = <&mt6328_vproc_reg>; operating-points-v2 = <&cpu_opp>; };
+&cpu2 { #cooling-cells = <2>; clocks = <&apmixedsys CLK_APMIXED_ARMPLL>; cpu-supply = <&mt6328_vproc_reg>; operating-points-v2 = <&cpu_opp>; };
+&cpu3 { #cooling-cells = <2>; clocks = <&apmixedsys CLK_APMIXED_ARMPLL>; cpu-supply = <&mt6328_vproc_reg>; operating-points-v2 = <&cpu_opp>; };
 
 &{/soc} {
 	auxadc: adc@11001000 {
@@ -85,10 +172,99 @@
 		#io-channel-cells = <1>;
 		status = "okay";
 	};
+
+	efuse: efuse@10206000 {
+		compatible = "mediatek,mt6735-efuse", "mediatek,efuse";
+		reg = <0 0x10206000 0 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		thermal_calibration: calib@19c {
+			reg = <0x19c 0xc>;
+		};
+	};
+
+	thermal: thermal@1100b000 {
+		compatible = "mediatek,mt6735-thermal";
+		reg = <0 0x1100b000 0 0x1000>;
+		interrupts = <GIC_SPI 78 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&pericfg CLK_PERI_THERM>, <&pericfg CLK_PERI_AUXADC>;
+		clock-names = "therm", "auxadc";
+		resets = <&pericfg MT6735_PERI_RST0_THERM>;
+		mediatek,auxadc = <&auxadc>;
+		mediatek,apmixedsys = <&apmixedsys>;
+		nvmem-cells = <&thermal_calibration>;
+		nvmem-cell-names = "calibration-data";
+		#thermal-sensor-cells = <0>;
+	};
+
+	cam_isp: camera-isp@15004000 {
+		compatible = "mediatek,mt6735-cam";
+		reg = <0 0x15004000 0 0x4000>,
+		      <0 0x15008000 0 0x4000>,
+		      <0 0x10215000 0 0x3000>;
+		interrupts = <GIC_SPI 183 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&mmsys CLK_MM_SMI_COMMON>,
+			 <&imgsys CLK_IMG_SMI_LARB2>,
+			 <&imgsys CLK_IMG_CAM_SMI>,
+			 <&imgsys CLK_IMG_CAM_CAM>,
+			 <&imgsys CLK_IMG_SEN_TG>,
+			 <&imgsys CLK_IMG_SEN_CAM>,
+			 <&imgsys CLK_IMG_CAM_SV>;
+		clock-names = "smi_common", "smi_larb2", "cam_smi", "cam_cam",
+			      "sen_tg", "sen_cam", "cam_sv";
+		power-domains = <&spm MT6735_POWER_DOMAIN_ISP>;
+		iommus = <&m4u MTK_M4U_ID(2, 0)>;
+		status = "okay";
+
+		port {
+			cam_in: endpoint {
+				remote-endpoint = <&s5k3l8_out>;
+			};
+		};
+	};
+
+	afe: audio-controller@11220000 {
+		compatible = "mediatek,mt6735-audio";
+		reg = <0 0x11220000 0 0x1000>;
+		interrupts = <GIC_SPI 144 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&infracfg CLK_INFRA_AUDIO>,
+			 <&infracfg CLK_INFRA_AUDIO>,
+			 <&topckgen CLK_TOP_AUDIO_SEL>,
+			 <&topckgen CLK_TOP_AUDINTBUS_SEL>,
+			 <&topckgen CLK_TOP_SYSPLL3_D4>,
+			 <&topckgen CLK_TOP_SYSPLL1_D4>,
+			 <&clk26m>, <&clk26m>;
+		clock-names = "infra_sys_audio_clk", "infra_sys_audio_26m",
+			      "top_mux_audio", "top_mux_aud_intbus",
+			      "top_sys_pll3_d4", "top_sys_pll1_d4", "top_clk26m_clk",
+			      "mtkaif_26m_clk";
+		pinctrl-names = "default";
+		pinctrl-0 = <&aud_pmic_pins>;
+		status = "okay";
+	};
 };
 
 &pwrap {
 	status = "okay";
+};
+
+&mt6328 {
+	mt6328_rtc: rtc {
+		compatible = "mediatek,mt6328-rtc";
+		status = "okay";
+	};
+
+	mt6328_battery: battery {
+		compatible = "mediatek,mt6328-battery";
+		status = "okay";
+	};
+
+	mt6328_codec: audio-codec {
+		compatible = "mediatek,mt6328-sound";
+		vaud28-supply = <&mt6328_vaud28_reg>;
+		status = "okay";
+	};
 };
 
 &mt6328_keys {
@@ -144,11 +320,50 @@
 	regulator-always-on;
 };
 
-/* I2C0: Camera sensor S5K3L8 (0x10), AF VCM (0x0c), CAM_CAL EEPROM (0x18) */
+&mt6328_vaux18_reg {
+	regulator-always-on;
+};
+
+&mt6328_vsram_reg {
+	regulator-always-on;
+};
+
+/* I2C0: Camera sensor S5K3L8 (0x10), AF VCM (0x0c), CAM_CAL EEPROM (0x18/0x50) */
 &i2c0 {
 	status = "okay";
 	clock-frequency = <400000>;
 	vbus-supply = <&mt6328_vcam_io_reg>;
+
+	s5k3l8: camera@10 {
+		compatible = "samsung,s5k3l8";
+		reg = <0x10>;
+		vcamio-supply = <&mt6328_vcam_io_reg>;
+		vcama-supply = <&mt6328_vcama_reg>;
+		vcamd-supply = <&mt6328_vcamd_reg>;
+		vcamaf-supply = <&mt6328_vcam_af_reg>;
+		ldo-gpios = <&pio 68 GPIO_ACTIVE_HIGH>;
+		pwdn-gpios = <&pio 7 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&pio 44 GPIO_ACTIVE_HIGH>;
+		clocks = <&topckgen CLK_TOP_CAMTG_SEL>,
+			 <&topckgen CLK_TOP_UNIVPLL_D26>,
+			 <&imgsys CLK_IMG_SEN_CAM>,
+			 <&imgsys CLK_IMG_SEN_TG>,
+			 <&imgsys CLK_IMG_CAM_SMI>,
+			 <&imgsys CLK_IMG_CAM_CAM>,
+			 <&imgsys CLK_IMG_SMI_LARB2>;
+		clock-names = "mclk", "mclk_parent", "seninf", "sen_tg", "cam_smi", "cam_cam", "larb2";
+		power-domains = <&spm MT6735_POWER_DOMAIN_ISP>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam0_pins>;
+		status = "okay";
+
+		port {
+			s5k3l8_out: endpoint {
+				remote-endpoint = <&cam_in>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
 };
 
 /* I2C1: AW9120 12-LED Lens Ring (7-bit addr 0x2c; 8-bit 0x58) */
@@ -205,7 +420,16 @@
 		pins-ctrl {
 			pinmux = <PINMUX_GPIO44__FUNC_GPIO44>,
 				 <PINMUX_GPIO7__FUNC_GPIO7>,
-				 <PINMUX_GPIO68__FUNC_GPIO68>;
+				 <PINMUX_GPIO68__FUNC_GPIO68>,
+				 <PINMUX_GPIO45__FUNC_CMMCLK0>;
+		};
+	};
+
+	aud_pmic_pins: aud-pmic-pins {
+		pins-aud {
+			pinmux = <PINMUX_GPIO143__FUNC_AUD_CLK_MOSI>,
+				 <PINMUX_GPIO144__FUNC_AUD_DAT_MISO>,
+				 <PINMUX_GPIO145__FUNC_AUD_DAT_MOSI>;
 		};
 	};
 };

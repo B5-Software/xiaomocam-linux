@@ -27,7 +27,7 @@ readelf -h "$WORK/busybox-arm64" | grep -E "Class|Machine|Type"
 echo "[2/3] Assembling 64-bit rootfs tree..."
 ROOT="$WORK/root"
 rm -rf "$ROOT"
-mkdir -p "$ROOT"/{bin,sbin,etc,proc,sys,dev,tmp,run,var/www,var/lib/misc,mnt/data,mnt/sd,usr/bin,usr/sbin}
+mkdir -p "$ROOT"/{bin,sbin,etc,proc,sys,dev,tmp,run,var/www,var/lib/misc,mnt/data,mnt/sd,newroot,usr/bin,usr/sbin}
 
 cp "$WORK/busybox-arm64" "$ROOT/bin/busybox"
 chmod 0755 "$ROOT/bin/busybox"
@@ -39,7 +39,7 @@ for app in sh ash ls cat echo mount umount mkdir mknod rm cp mv ln chmod chown \
            sync reboot poweroff mdev blkid fdisk lsmod insmod modprobe \
            i2cdetect i2cget i2cset i2cdump find xargs hexdump strings free df du \
            date uptime clear env id whoami true false test '[' seq usleep stty \
-           tar gzip gunzip xz dd stat readlink realpath dirname basename; do
+           tar gzip gunzip xz dd stat readlink realpath dirname basename switch_root chroot; do
     ln -sf /bin/busybox "$ROOT/bin/$app"
 done
 
@@ -220,26 +220,31 @@ dump_diag() {
     } > "$OUT" 2>&1
 }
 
+# --- Boot straight into 64-bit ARM64 Debian 13 (Trixie) if deployed at /data/debian-arm64 ---
+sleep 1
+for i in 1 2 3 4 5; do
+    [ -b /dev/mmcblk0p22 ] && break
+    usleep 200000 2>/dev/null || sleep 1
+done
+
+if [ -b /dev/mmcblk0p22 ] && mount -t ext4 -o rw /dev/mmcblk0p22 /mnt/data 2>/dev/null; then
+    if [ -x /mnt/data/debian-arm64/sbin/init ] && [ ! -e /mnt/data/stage2_rescue ]; then
+        log "Found 64-bit Debian 13 ARM64 rootfs at /data/debian-arm64 -> switching root to systemd!"
+        mount --bind /mnt/data/debian-arm64 /newroot
+        mkdir -p /newroot/mnt/userdata
+        mount --bind /mnt/data /newroot/mnt/userdata
+        mount --move /dev /newroot/dev 2>/dev/null || true
+        mount --move /proc /newroot/proc 2>/dev/null || true
+        mount --move /sys /newroot/sys 2>/dev/null || true
+        exec /bin/switch_root /newroot /sbin/init
+    fi
+    dump_diag /mnt/data/stage2_boot.log
+    sync
+    umount /mnt/data
+fi
+
 dump_diag /var/www/index.txt
 httpd -p 80 -h /var/www
-
-# Wait briefly for mmcblk0 and persist boot log onto eMMC userdata (p22)
-(
-    sleep 2
-    for dev in /dev/mmcblk0p22 /dev/mmcblk0p21; do
-        if [ -b "$dev" ]; then
-            if mount -t ext4 -o rw "$dev" /mnt/data 2>/dev/null; then
-                dump_diag /mnt/data/stage2_boot.log
-                sync
-                umount /mnt/data
-                log "Saved persistent boot log to $dev:/stage2_boot.log!"
-                break
-            fi
-        fi
-    done
-    # Refresh HTTP snapshot after mmc probe
-    dump_diag /var/www/index.txt
-) &
 
 log "Bringup init complete — dropping to interactive console shell."
 while true; do
