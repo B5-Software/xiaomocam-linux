@@ -42,7 +42,7 @@
   - `d:\Images_Backups\xiaomocam_readback\stage2_debian13_arm64.tar.gz` (283 MiB Debian 13 arm64 rootfs backup)
 - **WSL2 Build Host:** `wsl -d Debian -u root` (stored on `D:\wsl\debian-kernel`)
   - Kernel source: `/root/stage2/linux` (`mt6735-mainline/linux`, branch `mt6735-staging`, Linux 7.3-rc3)
-  - Build outputs: `/root/stage2/out/` (`initramfs-arm64.cpio.gz`, `stage2_boot_arm64.img`)
+  - Build outputs: `/root/stage2/out/` (`initramfs-arm64.cpio.gz`, `stage2_wcn_arm64.img`, `stage2_wcn_next.img` for the next local build)
   - Factory `system.img` read-only mount: `mount -o loop,ro /mnt/d/Images_Backups/xiaomocam_readback/system.img /mnt/sys_ro`
   - Decompiled factory stock DTS: `/root/stage2/stock.dts` (extracted from `boot.img @ 0x66b9a0`)
 - **Scratch & Reference Files:** `C:\Users\32109\.gemini\antigravity\brain\45083e22-c8b7-48b0-87e4-1ba507b46cd7\scratch\`
@@ -59,10 +59,8 @@ S2=/mnt/d/Images_Backups/xiaomocam_readback/xiaomocam-linux/stage2
 L=/root/stage2/linux
 cd $L
 
-# Copy any modified drivers / DTS:
-cp $S2/drivers/mt6735-cam.c drivers/media/platform/mediatek/mt6735-cam.c
-cp $S2/drivers/s5k3l8.c drivers/media/i2c/s5k3l8.c
-cp $S2/dts/mt6737t-xiaomo-camera.dts arch/arm64/boot/dts/mediatek/mt6737t-xiaomo-camera.dts
+# Apply the board and WCN changes to the existing Wi-Fi build tree.
+python3 "$S2/setup_kernel_tree.py" "$L" --pocketdeck /root/stage2/pocketdeck
 
 # Compile Image.gz + DTB:
 make -j4 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image.gz mediatek/mt6737t-xiaomo-camera.dtb
@@ -72,8 +70,8 @@ python3 $S2/mkboot64.py \
   --kernel $L/arch/arm64/boot/Image.gz \
   --dtb $L/arch/arm64/boot/dts/mediatek/mt6737t-xiaomo-camera.dtb \
   --ramdisk /root/stage2/out/initramfs-arm64.cpio.gz \
-  --out /root/stage2/out/stage2_boot_arm64.img
-cp /root/stage2/out/stage2_boot_arm64.img /mnt/d/Images_Backups/xiaomocam_readback/stage2_boot_arm64.img
+  --out /root/stage2/out/stage2_wcn_next.img
+cp /root/stage2/out/stage2_wcn_next.img /mnt/d/Images_Backups/xiaomocam_readback/stage2_wcn_next.img
 ```
 
 ### 2.3 Direct Stage 2 -> Stage 2 Flash & Reboot (~25s, ZERO ADB Bounce!)
@@ -82,22 +80,37 @@ cp /root/stage2/out/stage2_boot_arm64.img /mnt/d/Images_Backups/xiaomocam_readba
 ```powershell
 $env:SSH_ASKPASS = "C:\Users\32109\.gemini\antigravity\brain\45083e22-c8b7-48b0-87e4-1ba507b46cd7\scratch\askpass.cmd"
 $env:SSH_ASKPASS_REQUIRE = "force"; $env:DISPLAY = "dummy:0"
-scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL d:\Images_Backups\xiaomocam_readback\stage2_boot_arm64.img root@192.168.42.129:/tmp/b.img
-ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL root@192.168.42.129 '
-  set -e
-  SRC=$(md5sum /tmp/b.img | awk "{print \$1}"); SZ=$(stat -c %s /tmp/b.img)
-  dd if=/tmp/b.img of=/dev/mmcblk0p8 bs=1M conv=fsync status=none
-  DST=$(head -c "$SZ" /dev/mmcblk0p8 | md5sum | awk "{print \$1}")
-  echo "VERIFY: src=$SRC dst=$DST"; [ "$SRC" = "$DST" ]
-  echo recovery > /sys/devices/platform/rtc-boot-mode/next_boot
-  nohup sh -c "sleep 1; reboot -f" >/dev/null 2>&1 &
-'
+$cameraIP = Get-NetIPAddress -AddressFamily IPv4 |
+    Where-Object { $_.IPAddress -like '192.168.42.*' } |
+    Select-Object -First 1 -ExpandProperty IPAddress
+if (!$cameraIP) { throw "Camera USB RNDIS has no address" }
+$knownHosts = "$env:TEMP/xiaomo-stage2-known-hosts"
+$image = 'd:\Images_Backups\xiaomocam_readback\stage2_wcn_next.img'
+scp -o "BindAddress=$cameraIP" -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$knownHosts" $image root@192.168.42.129:/tmp/b.img
+if ($LASTEXITCODE) { throw "Recovery image transfer failed" }
+(@'
+set -eu
+[ "$(findmnt -n -o SOURCE /)" = '/dev/mmcblk0p22[/debian-arm64]' ]
+[ "$(lsblk -ndo PARTLABEL /dev/mmcblk0p8)" = recovery ]
+[ "$(stat -c %s /tmp/b.img)" = 16777216 ]
+[ "$(blockdev --getsize64 /dev/mmcblk0p8)" = 16777216 ]
+src=$(md5sum /tmp/b.img | cut -d ' ' -f1)
+dd if=/tmp/b.img of=/dev/mmcblk0p8 bs=1M conv=fsync status=none
+dst=$(md5sum /dev/mmcblk0p8 | cut -d ' ' -f1)
+printf 'Source MD5 %s, recovery MD5 %s\n' "$src" "$dst"
+[ "$src" = "$dst" ]
+echo recovery > /sys/devices/platform/rtc-boot-mode/next_boot
+nohup sh -c 'sleep 1; reboot -f' </dev/null >/dev/null 2>&1 &
+# End of script
+'@ -replace "`r", "") | ssh -b $cameraIP -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$knownHosts" root@192.168.42.129 sh -s
 ```
 
 ### 2.4 Flashing from Stage 1 (ADB) if Camera Booted into Stage 1
 ```powershell
-adb push d:\Images_Backups\xiaomocam_readback\stage2_boot_arm64.img /data/local/tmp/b.img
+adb push d:\Images_Backups\xiaomocam_readback\stage2_wcn_next.img /data/local/tmp/b.img
 adb shell "dd if=/data/local/tmp/b.img of=/dev/block/mmcblk0p8 bs=1M conv=fsync && sync"
+adb shell "md5sum /data/local/tmp/b.img /dev/block/mmcblk0p8"
+# Reboot after comparing the two hashes.
 adb reboot recovery
 ```
 
